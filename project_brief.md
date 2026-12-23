@@ -114,4 +114,4 @@ You will be assessed on:
 
 ## Submission
 
-Submit your repository link or zip_file via email to the following email addresses (include all email addresses): thapelo.seema@geeks4learning.com, hullet.matjiu@geeks4learnig.com, farzanabadaron@capitecbank.co.za by 27/07/2026 23:59.
+Submit your repository link or zip_file via email to the addresses your facilitator provides by 27/07/2026 23:59.

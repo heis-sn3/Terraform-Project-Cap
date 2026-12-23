@@ -8,6 +8,12 @@ variable "github_repo" {
   type        = string
 }
 
+variable "github_sub_prefix" {
+  description = "OIDC subject prefix, if the repo uses immutable subjects (repo:<owner>@<id>/<repo>@<id>). See: gh api repos/<owner>/<repo>/actions/oidc/customization/sub"
+  type        = string
+  default     = null
+}
+
 # Fed as -var from lib.sh bootstrap_tf_vars() (project.conf is the source of
 # truth). No defaults so a stale owner value can't drift in here.
 variable "prefix" {

@@ -28,6 +28,8 @@ on:
 
 env:
   TF_IN_AUTOMATION: "true"
+  TARGET_ENV: ${{ github.event.inputs.environment }}
+  TF_ACTION: ${{ github.event.inputs.action }}
   TF_VERSION: "1.16.4"
 
 permissions:
@@ -42,10 +44,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
 
@@ -61,7 +63,8 @@ jobs:
   # Plan for all environments on PR
   plan:
     name: Plan (${{ matrix.env }})
-    if: github.event_name == 'pull_request'
+    # Skipped until an AWS role is configured; fmt and validate still run.
+    if: github.event_name == 'pull_request' && vars.AWS_ROLE_ARN != ''
     needs: fmt-validate
     runs-on: ubuntu-latest
     strategy:
@@ -74,17 +77,17 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          mask-aws-account-id: true
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
 
@@ -115,7 +118,7 @@ jobs:
           echo "exit_code=${exit_code}" >> $GITHUB_OUTPUT
 
       - name: Comment Plan on PR
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
             const fs = require('fs');
@@ -176,7 +179,7 @@ jobs:
   # Manual workflow dispatch - plan or apply with approval
   manual-operation:
     name: ${{ github.event.inputs.action }} - ${{ github.event.inputs.environment }}
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && vars.AWS_ROLE_ARN != ''
     runs-on: ubuntu-latest
     environment:
       name: ${{ github.event.inputs.environment }}
@@ -189,22 +192,22 @@ jobs:
       id-token: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          mask-aws-account-id: true
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
 
       - name: Terraform Init
-        run: terraform init -backend-config=envs/${{ github.event.inputs.environment }}/${{ github.event.inputs.environment }}.tfbackend
+        run: terraform init -backend-config=envs/${TARGET_ENV}/${TARGET_ENV}.tfbackend
 
       - name: Terraform ${{ github.event.inputs.action }}
         env:
@@ -212,13 +215,13 @@ jobs:
           TF_VAR_app_name: ${{ secrets.TF_VAR_APP_NAME }}
           TF_VAR_owner: ${{ secrets.TF_VAR_OWNER }}
         run: |
-          if [ "${{ github.event.inputs.action }}" == "plan" ]; then
+          if [ "${TF_ACTION}" == "plan" ]; then
             terraform plan \
-              -var-file=envs/${{ github.event.inputs.environment }}/${{ github.event.inputs.environment }}.tfvars \
+              -var-file=envs/${TARGET_ENV}/${TARGET_ENV}.tfvars \
               -no-color
-          elif [ "${{ github.event.inputs.action }}" == "apply" ]; then
+          elif [ "${TF_ACTION}" == "apply" ]; then
             terraform apply \
-              -var-file=envs/${{ github.event.inputs.environment }}/${{ github.event.inputs.environment }}.tfvars \
+              -var-file=envs/${TARGET_ENV}/${TARGET_ENV}.tfvars \
               -auto-approve \
               -no-color
           fi
@@ -228,6 +231,6 @@ jobs:
         run: |
           echo "### ✅ Terraform Apply Completed" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Environment:** ${{ github.event.inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** ${TARGET_ENV}" >> $GITHUB_STEP_SUMMARY
           echo "**Region:** ${{ secrets.AWS_REGION }}" >> $GITHUB_STEP_SUMMARY
           echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY

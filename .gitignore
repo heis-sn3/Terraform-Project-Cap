@@ -7,3 +7,11 @@
 tfplan
 plan_output.txt
 
+# Local state, secrets and editor files
+.state-bootstrap/
+.env
+.env.*
+*.pem
+*.key
+*.auto.tfvars
+.idea/

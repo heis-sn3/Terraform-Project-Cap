@@ -66,9 +66,15 @@ resource "aws_iam_role_policy_attachment" "cluster_AmazonEKSClusterPolicy" {
 # to authenticate to the Kubernetes API.
 data "aws_caller_identity" "current" {}
 
+# Access entries need the IAM role ARN, not the temporary STS session ARN that
+# caller identity returns when CI assumes a role through OIDC.
+data "aws_iam_session_context" "current" {
+  arn = data.aws_caller_identity.current.arn
+}
+
 resource "aws_eks_access_entry" "admin" {
   cluster_name  = aws_eks_cluster.example.name
-  principal_arn = data.aws_caller_identity.current.arn
+  principal_arn = data.aws_iam_session_context.current.issuer_arn
   type          = "STANDARD"
 }
 
@@ -114,12 +120,14 @@ resource "aws_iam_role_policy_attachment" "node_AmazonEC2ContainerRegistryReadOn
 }
 
 resource "aws_vpc_security_group_ingress_rule" "nodeport" {
+  for_each = toset(var.nodeport_allowed_cidrs)
+
   security_group_id = aws_eks_cluster.example.vpc_config[0].cluster_security_group_id
   description       = "Allow inbound access to nginx NodePort service"
   from_port         = var.nodeport_from
   to_port           = var.nodeport_to
   ip_protocol       = "tcp"
-  cidr_ipv4         = "0.0.0.0/0"
+  cidr_ipv4         = each.value
 }
 
 # Launch template for the worker nodes. Its only job is to force a public IP
@@ -131,6 +139,13 @@ resource "aws_vpc_security_group_ingress_rule" "nodeport" {
 resource "aws_launch_template" "node" {
   name_prefix = "${local.node_group_name}-"
   description = "EKS worker nodes with public IPs on launch"
+
+  # IMDSv2 only, and a hop limit of 1 so pods can't read the node's credentials.
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
 
   network_interfaces {
     associate_public_ip_address = true

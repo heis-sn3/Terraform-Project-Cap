@@ -24,6 +24,8 @@ on:
 
 env:
   TF_IN_AUTOMATION: "true"
+  TARGET_ENV: ${{ github.event.inputs.environment }}
+  CONFIRMATION: ${{ github.event.inputs.confirmation }}
   TF_VERSION: "1.16.4"
 
 permissions:
@@ -33,11 +35,12 @@ jobs:
   # Validate confirmation input
   validate-confirmation:
     name: Validate Confirmation
+    permissions: {}
     runs-on: ubuntu-latest
     steps:
       - name: Check Confirmation
         run: |
-          if [ "${{ github.event.inputs.confirmation }}" != "destroy" ]; then
+          if [ "${CONFIRMATION}" != "destroy" ]; then
             echo "❌ Confirmation failed. You must type 'destroy' to proceed."
             exit 1
           fi
@@ -46,7 +49,7 @@ jobs:
   # Destroy single environment
   destroy-single:
     name: Destroy ${{ github.event.inputs.environment }}
-    if: github.event.inputs.destroy_all == 'false'
+    if: github.event.inputs.destroy_all == 'false' && vars.AWS_ROLE_ARN != ''
     needs: validate-confirmation
     runs-on: ubuntu-latest
     environment:
@@ -59,22 +62,22 @@ jobs:
       id-token: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          mask-aws-account-id: true
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
 
       - name: Terraform Init
-        run: terraform init -backend-config=envs/${{ github.event.inputs.environment }}/${{ github.event.inputs.environment }}.tfbackend
+        run: terraform init -backend-config=envs/${TARGET_ENV}/${TARGET_ENV}.tfbackend
 
       - name: Terraform Plan Destroy
         env:
@@ -82,9 +85,9 @@ jobs:
           TF_VAR_app_name: ${{ secrets.TF_VAR_APP_NAME }}
           TF_VAR_owner: ${{ secrets.TF_VAR_OWNER }}
         run: |
-          echo "🔍 Generating destroy plan for ${{ github.event.inputs.environment }}..."
+          echo "🔍 Generating destroy plan for ${TARGET_ENV}..."
           terraform plan -destroy \
-            -var-file=envs/${{ github.event.inputs.environment }}/${{ github.event.inputs.environment }}.tfvars \
+            -var-file=envs/${TARGET_ENV}/${TARGET_ENV}.tfvars \
             -no-color
 
       - name: Terraform Destroy
@@ -93,9 +96,9 @@ jobs:
           TF_VAR_app_name: ${{ secrets.TF_VAR_APP_NAME }}
           TF_VAR_owner: ${{ secrets.TF_VAR_OWNER }}
         run: |
-          echo "🗑️  Destroying ${{ github.event.inputs.environment }} environment..."
+          echo "🗑️  Destroying ${TARGET_ENV} environment..."
           terraform destroy \
-            -var-file=envs/${{ github.event.inputs.environment }}/${{ github.event.inputs.environment }}.tfvars \
+            -var-file=envs/${TARGET_ENV}/${TARGET_ENV}.tfvars \
             -auto-approve \
             -no-color
 
@@ -105,19 +108,19 @@ jobs:
           if [ $? -eq 0 ]; then
             echo "### ✅ Destroy Completed" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "**Environment:** ${{ github.event.inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+            echo "**Environment:** ${TARGET_ENV}" >> $GITHUB_STEP_SUMMARY
             echo "**Status:** Successfully destroyed" >> $GITHUB_STEP_SUMMARY
           else
             echo "### ❌ Destroy Failed" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "**Environment:** ${{ github.event.inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+            echo "**Environment:** ${TARGET_ENV}" >> $GITHUB_STEP_SUMMARY
             echo "**Status:** Destroy operation failed" >> $GITHUB_STEP_SUMMARY
           fi
 
   # Destroy all environments sequentially (high risk!)
   destroy-all:
     name: Destroy All - ${{ matrix.env }}
-    if: github.event.inputs.destroy_all == 'true'
+    if: github.event.inputs.destroy_all == 'true' && vars.AWS_ROLE_ARN != ''
     needs: validate-confirmation
     runs-on: ubuntu-latest
     strategy:
@@ -136,17 +139,17 @@ jobs:
       id-token: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          mask-aws-account-id: true
           aws-region: ${{ secrets.AWS_REGION }}
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: ${{ env.TF_VERSION }}
 
@@ -186,7 +189,7 @@ jobs:
   # Final summary for destroy all
   destroy-all-summary:
     name: Destroy All Summary
-    if: github.event.inputs.destroy_all == 'true'
+    if: github.event.inputs.destroy_all == 'true' && vars.AWS_ROLE_ARN != ''
     needs: destroy-all
     runs-on: ubuntu-latest
     steps:

@@ -88,6 +88,17 @@ variable "node_desired" {
   }
 }
 
+variable "nodeport_allowed_cidrs" {
+  type        = list(string)
+  description = "IPv4 CIDRs allowed to reach the NodePort range, e.g. your own IP as x.x.x.x/32. Empty means no inbound rule."
+  default     = []
+
+  validation {
+    condition     = !contains(var.nodeport_allowed_cidrs, "0.0.0.0/0")
+    error_message = "Do not open NodePorts to the whole internet; list specific CIDRs."
+  }
+}
+
 variable "nodeport_from" {
   type        = number
   description = "NodePort range start for ingress rules"

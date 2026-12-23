@@ -20,7 +20,7 @@ All resources follow `ntombela-sva-{resource}-{environment}` pattern:
 - State buckets: `ntombela-sva-s3-dev`, `ntombela-sva-s3-qa`, `ntombela-sva-s3-prod`
 
 ### Networking
-- **Default VPC**: `vpc-0be33c9ef19e5520a` (the account's default VPC, resolved at plan time via `data.aws_vpc.default` — not hardcoded)
+- **Default VPC**: the account's default VPC ( resolved at plan time via `data.aws_vpc.default` — not hardcoded)
 - **Subnets**: 3 existing public `/24` subnets, one per AZ, selected by CIDR from `project.conf`:
   - `172.31.116.0/24` (af-south-1a)
   - `172.31.117.0/24` (af-south-1b)
@@ -97,7 +97,12 @@ Only needed if using GitHub Actions. Applied manually once (local state):
 ```bash
 cd bootstrap/github-oidc
 terraform init
-terraform apply -var="github_org=<your-org>" -var="github_repo=<your-repo>"
+terraform apply \
+  -var="github_org=<your-org>" -var="github_repo=<your-repo>" \
+  -var="prefix=<PREFIX>" -var="aws_region=<region>" -var='environments=["dev","qa","prod"]'
+# If `gh api repos/<your-org>/<your-repo>/actions/oidc/customization/sub` shows
+# use_immutable_subject=true, also pass -var="github_sub_prefix=<its sub_claim_prefix>"
+gh variable set AWS_ROLE_ARN --body "$(terraform output -raw github_actions_role_arn)"
 ```
 
 This creates an IAM role for GitHub Actions to assume via OIDC (no long-lived credentials).
@@ -218,15 +223,18 @@ The workflow (`.github/workflows/terraform.yml`) runs:
 2. **On push to main**: apply the changed environment(s)
 3. **Manual dispatch**: plan/apply/destroy any environment on demand
 
-Currently uses static AWS credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`).
+CI authenticates with OIDC using the bootstrap role (`vars.AWS_ROLE_ARN`); no
+long-lived AWS keys are stored in GitHub. Until `AWS_ROLE_ARN` is set, the jobs
+that need AWS are skipped and only format and validation run.
 
-**T11** (final task): Switch to OIDC authentication using the bootstrap role.
+The NodePort is closed by default. To reach it, set your own address:
+`TF_VAR_nodeport_allowed_cidrs='["203.0.113.10/32"]'`.
 
 ### Configuration vs. identity (where values come from)
 
 | Value | Kind | Local source | CI source |
 |---|---|---|---|
-| AWS credentials | secret | `~/.aws` / env | GitHub secrets `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
+| AWS credentials | secret | `~/.aws` / env | OIDC role in GitHub variable `AWS_ROLE_ARN` |
 | `prefix`, `owner`, `app_name` | identity | exported `TF_VAR_*` by the Makefile (from `project.conf`) | GitHub secrets `TF_VAR_PREFIX` / `TF_VAR_OWNER` / `TF_VAR_APP_NAME` |
 | region, env, sizing, subnets, eks version | config | generated `envs/*/*.tfvars` + `*.tfbackend` (from `project.conf`) | same generated files |
 
@@ -237,7 +245,7 @@ Makefile uses `?=`, a value already present in the environment (a CI secret) win
 `project.conf`. Everything else is non-sensitive config and lives in the generated
 per-env files (see *The `.tfbackend`/`.tfvars` files are generated*).
 
-Required GitHub secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`,
+Required GitHub variable: `AWS_ROLE_ARN`. Required secrets: `AWS_REGION`,
 `TF_VAR_PREFIX`, `TF_VAR_OWNER`, `TF_VAR_APP_NAME`.
 
 ### The `.tfbackend` / `.tfvars` files are generated
