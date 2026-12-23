@@ -48,6 +48,11 @@ variable "node_desired" {
   description = "Desired number of nodes"
 }
 
+variable "nodeport_allowed_cidrs" {
+  type        = list(string)
+  description = "IPv4 CIDRs allowed to reach the NodePort range"
+}
+
 variable "nodeport_from" {
   type        = number
   description = "NodePort range start for ingress rules"

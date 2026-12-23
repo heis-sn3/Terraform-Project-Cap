@@ -26,6 +26,11 @@ provider "aws" {
 
 data "aws_caller_identity" "current" {}
 
+locals {
+  sub_prefix        = coalesce(var.github_sub_prefix, "repo:${var.github_org}/${var.github_repo}")
+  cluster_role_arns = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${var.prefix}-*"
+}
+
 # GitHub's OIDC provider thumbprints (root CA fingerprints). AWS validates
 # the token signature via TLS, so these values rarely change and are the
 # ones GitHub/AWS have published for actions.githubusercontent.com.
@@ -59,11 +64,18 @@ resource "aws_iam_role" "github_actions" {
             "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
           }
           StringLike = {
-            "token.actions.githubusercontent.com:sub" = [
-              "repo:${var.github_org}/${var.github_repo}:ref:refs/heads/main",
-              "repo:${var.github_org}/${var.github_repo}:pull_request",
-              "repo:${var.github_org}/${var.github_repo}:environment:*",
-            ]
+            "token.actions.githubusercontent.com:sub" = concat(
+              [
+                "${local.sub_prefix}:ref:refs/heads/main",
+                "${local.sub_prefix}:pull_request",
+              ],
+              flatten([
+                for e in var.environments : [
+                  "${local.sub_prefix}:environment:${e}",
+                  "${local.sub_prefix}:environment:${e}-destroy",
+                ]
+              ])
+            )
           }
         }
       }
@@ -97,6 +109,8 @@ resource "aws_iam_role_policy" "github_actions" {
         Resource = "*"
       },
       {
+        # No PutRolePolicy: with CreateRole and PassRole it would let CI grant
+        # itself administrator access.
         Sid    = "IAMForClusterAndNodeRoles"
         Effect = "Allow"
         Action = [
@@ -106,19 +120,51 @@ resource "aws_iam_role_policy" "github_actions" {
           "iam:ListRolePolicies",
           "iam:ListAttachedRolePolicies",
           "iam:ListInstanceProfilesForRole",
-          "iam:PutRolePolicy",
-          "iam:DeleteRolePolicy",
           "iam:GetRolePolicy",
-          "iam:AttachRolePolicy",
-          "iam:DetachRolePolicy",
           "iam:TagRole",
           "iam:UntagRole",
-          "iam:PassRole",
-          "iam:CreateServiceLinkedRole",
         ]
-        Resource = [
-          "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/*eks*",
-        ]
+        Resource = local.cluster_role_arns
+      },
+      {
+        Sid      = "AttachOnlyEKSManagedPolicies"
+        Effect   = "Allow"
+        Action   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+        Resource = local.cluster_role_arns
+        Condition = {
+          ArnEquals = {
+            "iam:PolicyARN" = [
+              "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy",
+              "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy",
+              "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy",
+              "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
+            ]
+          }
+        }
+      },
+      {
+        Sid      = "PassRolesToEKSAndEC2"
+        Effect   = "Allow"
+        Action   = "iam:PassRole"
+        Resource = local.cluster_role_arns
+        Condition = {
+          StringEquals = {
+            "iam:PassedToService" = ["eks.amazonaws.com", "ec2.amazonaws.com"]
+          }
+        }
+      },
+      {
+        Sid      = "EKSServiceLinkedRoles"
+        Effect   = "Allow"
+        Action   = ["iam:GetRole", "iam:CreateServiceLinkedRole"]
+        Resource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/*eks*"
+      },
+      {
+        # Needed by the aws_iam_session_context lookup in the EKS module.
+        Sid      = "ReadOwnRole"
+        Effect   = "Allow"
+        Action   = "iam:GetRole"
+        Resource = aws_iam_role.github_actions.arn
       },
       {
         Sid    = "StateBackend"

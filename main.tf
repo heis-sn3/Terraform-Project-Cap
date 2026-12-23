@@ -18,8 +18,9 @@ module "eks" {
   node_desired   = var.node_desired
 
   # Security Configuration
-  nodeport_from = var.nodeport_from
-  nodeport_to   = var.nodeport_to
+  nodeport_allowed_cidrs = var.nodeport_allowed_cidrs
+  nodeport_from          = var.nodeport_from
+  nodeport_to            = var.nodeport_to
 }
 
 
